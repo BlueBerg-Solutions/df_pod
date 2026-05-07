@@ -12,6 +12,7 @@
 import 'dart:ui' show VoidCallback;
 
 import 'package:df_pod/df_pod.dart';
+import 'package:df_safer_dart/df_safer_dart.dart' show None, Option, Some;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -210,9 +211,62 @@ void main() {
     });
   });
 
-  // NOTE: addSingleExecutionListener has a known bug — removing a listener
-  // inside notifyListeners triggers a RangeError in _compactListeners.
-  // Skipping the test until the upstream bug is fixed.
+  group('Re-entrant listener removal — _compactListeners counter', () {
+    test(
+      'addSingleExecutionListener removes inside notify without RangeError',
+      () {
+        final pod = Pod<int>(0);
+        var fired = 0;
+        pod.addSingleExecutionListener(() {
+          fired++;
+        });
+        pod.set(1);
+        expect(fired, 1);
+        // Second notify must not throw RangeError from a desynced
+        // _reentrantlyRemovedListeners counter.
+        pod.set(2);
+        expect(fired, 1);
+      },
+    );
+
+    test('many single-execution listeners across many notifies', () {
+      final pod = Pod<int>(0);
+      var fired = 0;
+      for (var i = 0; i < 50; i++) {
+        pod.addSingleExecutionListener(() => fired++);
+      }
+      // Each notify peels off another tranche; previous notifies' counter
+      // bookkeeping must not poison the next compaction pass.
+      for (var i = 1; i <= 20; i++) {
+        pod.set(i);
+      }
+      expect(fired, 50);
+    });
+  });
+
+  group('ReducerPod — initial value', () {
+    test('reducer returning None at construction does not throw', () {
+      final source = Pod<int>(0);
+      final reducerCallCount = <int>[];
+      final reducer = ReducerPod<int>(
+        responder: () => [Some(source)],
+        reducer: (values) {
+          reducerCallCount.add(0);
+          // Initial call returns None; subsequent calls return Some.
+          if (reducerCallCount.length == 1) return const None();
+          return Some(source.getValue() * 10);
+        },
+      );
+
+      // Construction should not throw despite the initial None.
+      // First Some-returning fire must not throw LateInitializationError on
+      // the `value != newValue` comparison inside _set.
+      source.set(1);
+      expect(reducer.getValue(), 10);
+      source.set(2);
+      expect(reducer.getValue(), 20);
+    });
+  });
 
   group('ChildPod (map)', () {
     test('derives value from parent', () {

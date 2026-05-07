@@ -62,6 +62,13 @@ base class ReducerPod<T extends Object> extends PodNotifier<T>
   // ignore: overridden_fields
   late T value;
 
+  /// Whether [value] has been initialized at least once. Tracks whether the
+  /// reducer has ever returned a [Some] value. The first [Some] assigns
+  /// [value] directly (bypassing [_set]'s `value != newValue` comparison,
+  /// which would throw [LateInitializationError] when [value] is still
+  /// uninitialized).
+  bool _hasValue = false;
+
   ReducerPod({required this.responder, required this.reducer}) {
     _refresh!();
   }
@@ -74,7 +81,18 @@ base class ReducerPod<T extends Object> extends PodNotifier<T>
     final option = _getValue();
     if (option.isSome()) {
       UNSAFE:
-      _set(option.unwrap());
+      final newValue = option.unwrap();
+      if (!_hasValue) {
+        // First-ever value — assign directly. Calling _set here would read
+        // `value` (late-uninitialized) for its `newValue != value` check and
+        // throw LateInitializationError, which then cascades through every
+        // notifyListeners call up the pod chain.
+        value = newValue;
+        _hasValue = true;
+        notifyListeners();
+      } else {
+        _set(newValue);
+      }
     }
   };
 
