@@ -259,9 +259,13 @@ mixin class WeakChangeNotifier implements Listenable {
   /// Compacts the list by removing all null or dead references.
   /// This is called after notifications are complete.
   void _compactListeners() {
-    // First, scan for any garbage-collected listeners and mark them for removal.
+    // Scan for garbage-collected listeners (ref still present, target gone)
+    // and mark them for removal. Slots whose ref is already null were
+    // already counted by removeListener during the notification; recounting
+    // them here would underflow newLength below zero on the next List.filled.
     for (var i = 0; i < _count; i++) {
-      if (_listeners[i]?.target == null) {
+      final ref = _listeners[i];
+      if (ref != null && ref.target == null) {
         _listeners[i] = null;
         _reentrantlyRemovedListeners++;
       }
